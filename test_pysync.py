@@ -48,9 +48,11 @@ def _run_client(dir_path, host, port, timeout=10):
 
 def _sync_once(server_dir, client_dir, port):
     proc = _run_server(server_dir, port)
-    time.sleep(0.5)
-    if proc.poll() is not None:
-        return None, proc
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return None, proc
+        time.sleep(0.05)
     result = _run_client(client_dir, "127.0.0.1", port)
     proc.wait(timeout=5)
     return result, proc
