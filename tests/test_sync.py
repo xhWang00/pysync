@@ -181,7 +181,7 @@ class TestFileTransfer:
             b.close()
             t.join()
 
-    def test_send_file_not_found_sends_sentinel(self):
+    def test_send_file_not_found_skips_gracefully(self):
         a, b = socket.socketpair()
         with tempfile.TemporaryDirectory() as tmp:
             entry = {"path": "nonexistent.txt", "mtime": 0}

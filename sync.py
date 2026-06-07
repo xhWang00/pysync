@@ -94,7 +94,6 @@ def send_file_frame(sock, base_dir: str, file_entry: dict) -> bool:
         with open(file_path, "rb") as f:
             file_data = f.read()
     except (OSError, IOError):
-        sock.sendall(struct.pack(">Q", 0))
         print(f"skip {file_entry['path']}", file=sys.stderr)
         return False
 
@@ -157,7 +156,7 @@ def recv_file_frame(sock, base_dir: str) -> dict | None:
         with open(full_path, "wb") as f:
             f.write(file_data)
         os.utime(full_path, (header["mtime"], header["mtime"]))
-    except (OSError, IOError):
+    except OSError:
         print(f"skip {header['path']}", file=sys.stderr)
         return None
 
