@@ -6,7 +6,7 @@ def check_path_safe(base_dir: str, rel_path: str) -> str:
     if os.path.isabs(rel_path):
         raise ValueError(f"Path escape attempt: {rel_path}")
     normalized = os.path.normpath(rel_path)
-    if normalized.startswith("..") or normalized == "..":
+    if normalized == ".." or normalized.startswith("../"):
         raise ValueError(f"Path escape attempt: {rel_path}")
     resolved = os.path.realpath(os.path.join(base_dir, normalized))
     base_resolved = os.path.realpath(base_dir)
@@ -23,7 +23,10 @@ def scan_directory(dir_path: str) -> list[dict]:
             if os.path.islink(filepath):
                 continue
             rel_path = os.path.relpath(filepath, dir_path)
-            mtime = os.path.getmtime(filepath)
+            try:
+                mtime = os.path.getmtime(filepath)
+            except OSError:
+                continue
             files.append({"path": rel_path, "mtime": mtime})
     return files
 

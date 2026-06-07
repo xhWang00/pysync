@@ -21,6 +21,11 @@ class TestCheckPathSafe:
             with pytest.raises(ValueError, match="Path escape"):
                 check_path_safe(tmp, "/etc/passwd")
 
+    def test_dotdot_prefix_allowed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = check_path_safe(tmp, "..something")
+            assert result == "..something"
+
     def test_symlink_escape_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             link_dir = os.path.join(tmp, "link")
@@ -67,6 +72,11 @@ class TestScanDirectory:
             paths = {f["path"] for f in files}
             assert ".hidden" in paths
 
+    def test_empty_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            files = scan_directory(tmp)
+            assert files == []
+
     def test_has_mtime(self):
         with tempfile.TemporaryDirectory() as tmp:
             fpath = os.path.join(tmp, "f.txt")
@@ -100,7 +110,7 @@ class TestComputeDiff:
         assert result["send_to_client"][0]["path"] == "a.txt"
         assert len(result["request_from_client"]) == 0
 
-    def test_identical_mtime_skipped(self):
+    def test_same_second_mtime_skipped(self):
         server = [{"path": "a.txt", "mtime": 100.0}]
         client = [{"path": "a.txt", "mtime": 100.5}]
         result = compute_diff(server, client)
