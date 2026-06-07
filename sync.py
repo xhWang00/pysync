@@ -88,7 +88,8 @@ def recv_frame(sock) -> bytes | None:
 
 
 def send_file_frame(sock, base_dir: str, file_entry: dict) -> bool:
-    file_path = os.path.join(base_dir, file_entry["path"])
+    safe_path = check_path_safe(base_dir, file_entry["path"])
+    file_path = os.path.join(base_dir, safe_path)
     try:
         with open(file_path, "rb") as f:
             file_data = f.read()
@@ -132,6 +133,10 @@ def recv_file_frame(sock, base_dir: str) -> dict | None:
         return None
     header_length = struct.unpack(">Q", raw)[0]
 
+    if header_length > total_length:
+        _resync(sock)
+        return None
+
     header_json = recv_exact(sock, header_length)
     if header_json is None:
         _resync(sock)
@@ -154,7 +159,7 @@ def recv_file_frame(sock, base_dir: str) -> dict | None:
         os.utime(full_path, (header["mtime"], header["mtime"]))
     except (OSError, IOError):
         print(f"skip {header['path']}", file=sys.stderr)
-        return header
+        return None
 
     print(f"recv {header['path']}")
     return header
