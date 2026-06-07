@@ -4,7 +4,7 @@ import json
 import socket
 import struct
 import sys
-from sync import scan_directory, build_manifest, send_frame, recv_frame, send_file_frame, recv_file_frame
+from sync import scan_directory, build_manifest, send_frame, recv_frame, send_end_phase, send_file_frame, recv_file_frame
 
 
 def parse_args(argv=None):
@@ -47,13 +47,15 @@ def main():
         # Phase 1: send files requested by server
         for entry in diff.get("request_from_client", []):
             send_file_frame(sock, args.dir, entry)
-        sock.sendall(struct.pack(">Q", 0))  # sentinel ends phase 1
+        send_end_phase(sock)
 
         # Phase 2: receive files from server
         while True:
             result = recv_file_frame(sock, args.dir)
             if result is None:
                 break
+            if result.get("skipped"):
+                continue
 
 
 if __name__ == "__main__":

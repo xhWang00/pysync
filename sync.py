@@ -14,7 +14,7 @@ def check_path_safe(base_dir: str, rel_path: str) -> str:
     base_resolved = os.path.realpath(base_dir)
     if not resolved.startswith(base_resolved + os.sep) and resolved != base_resolved:
         raise ValueError(f"Path escape attempt: {rel_path}")
-    return rel_path
+    return normalized
 
 
 def scan_directory(dir_path: str) -> list[dict]:
@@ -93,7 +93,8 @@ def send_file_frame(sock, base_dir: str, file_entry: dict) -> bool:
     try:
         with open(file_path, "rb") as f:
             file_data = f.read()
-    except (OSError, IOError):
+    except OSError:
+        sock.sendall(struct.pack(">Q", 0))
         print(f"skip {file_entry['path']}", file=sys.stderr)
         return False
 
@@ -108,14 +109,11 @@ def send_file_frame(sock, base_dir: str, file_entry: dict) -> bool:
     return True
 
 
-def _resync(sock) -> bool:
-    for _ in range(1024 * 1024):
-        b = recv_exact(sock, 1)
-        if b is None:
-            return False
-        if b == b"{":
-            return True
-    return False
+def send_end_phase(sock):
+    header = json.dumps({"path": "", "mtime": 0}).encode()
+    sock.sendall(struct.pack(">Q", len(header)))
+    sock.sendall(struct.pack(">Q", len(header)))
+    sock.sendall(header)
 
 
 def recv_file_frame(sock, base_dir: str) -> dict | None:
@@ -124,30 +122,36 @@ def recv_file_frame(sock, base_dir: str) -> dict | None:
         return None
     total_length = struct.unpack(">Q", raw)[0]
     if total_length == 0:
-        return None
+        return {"skipped": True}
 
     raw = recv_exact(sock, 8)
     if raw is None:
-        _resync(sock)
         return None
     header_length = struct.unpack(">Q", raw)[0]
 
     if header_length > total_length:
-        _resync(sock)
         return None
 
     header_json = recv_exact(sock, header_length)
     if header_json is None:
-        _resync(sock)
         return None
-    header = json.loads(header_json)
+
+    try:
+        header = json.loads(header_json)
+    except json.JSONDecodeError:
+        return None
+
+    if header.get("path") == "":
+        remaining = total_length - header_length
+        if remaining > 0:
+            recv_exact(sock, remaining)
+        return None
 
     safe_path = check_path_safe(base_dir, header["path"])
 
     remaining = total_length - header_length
     file_data = recv_exact(sock, remaining)
     if file_data is None:
-        _resync(sock)
         return None
 
     full_path = os.path.join(base_dir, safe_path)
@@ -158,7 +162,7 @@ def recv_file_frame(sock, base_dir: str) -> dict | None:
         os.utime(full_path, (header["mtime"], header["mtime"]))
     except OSError:
         print(f"skip {header['path']}", file=sys.stderr)
-        return None
+        return {"skipped": True}
 
     print(f"recv {header['path']}")
     return header

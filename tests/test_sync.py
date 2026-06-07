@@ -5,7 +5,7 @@ import struct
 import socket
 import threading
 import pytest
-from sync import check_path_safe, scan_directory, build_manifest, compute_diff, send_frame, recv_frame, send_file_frame, recv_file_frame
+from sync import check_path_safe, scan_directory, build_manifest, compute_diff, send_frame, recv_frame, send_end_phase, send_file_frame, recv_file_frame
 
 
 class TestCheckPathSafe:
@@ -188,11 +188,14 @@ class TestFileTransfer:
 
             def sender():
                 send_file_frame(a, tmp, entry)
+                send_end_phase(a)
                 a.close()
 
             t = threading.Thread(target=sender)
             t.start()
 
+            result = recv_file_frame(b, tmp)
+            assert result == {"skipped": True}
             result = recv_file_frame(b, tmp)
             assert result is None
             b.close()
