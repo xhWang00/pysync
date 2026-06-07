@@ -1,5 +1,7 @@
 import json
 import os
+import struct
+import sys
 
 
 def check_path_safe(base_dir: str, rel_path: str) -> str:
@@ -58,3 +60,101 @@ def compute_diff(server_files: list[dict], client_manifest: list[dict]) -> dict:
                 request_from_client.append({"path": path, "mtime": c_mtime})
 
     return {"send_to_client": send_to_client, "request_from_client": request_from_client}
+
+
+def recv_exact(sock, n: int) -> bytes | None:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            return None
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def send_frame(sock, data: bytes):
+    sock.sendall(struct.pack(">Q", len(data)))
+    sock.sendall(data)
+
+
+def recv_frame(sock) -> bytes | None:
+    raw = recv_exact(sock, 8)
+    if raw is None:
+        return None
+    length = struct.unpack(">Q", raw)[0]
+    if length == 0:
+        return None
+    return recv_exact(sock, length)
+
+
+def send_file_frame(sock, base_dir: str, file_entry: dict) -> bool:
+    file_path = os.path.join(base_dir, file_entry["path"])
+    try:
+        with open(file_path, "rb") as f:
+            file_data = f.read()
+    except (OSError, IOError):
+        sock.sendall(struct.pack(">Q", 0))
+        print(f"skip {file_entry['path']}", file=sys.stderr)
+        return False
+
+    header = json.dumps({"path": file_entry["path"], "mtime": file_entry["mtime"]}).encode()
+    total_length = len(header) + len(file_data)
+
+    sock.sendall(struct.pack(">Q", total_length))
+    sock.sendall(struct.pack(">Q", len(header)))
+    sock.sendall(header)
+    sock.sendall(file_data)
+    print(f"send {file_entry['path']}")
+    return True
+
+
+def _resync(sock) -> bool:
+    for _ in range(1024 * 1024):
+        b = recv_exact(sock, 1)
+        if b is None:
+            return False
+        if b == b"{":
+            return True
+    return False
+
+
+def recv_file_frame(sock, base_dir: str) -> dict | None:
+    raw = recv_exact(sock, 8)
+    if raw is None:
+        return None
+    total_length = struct.unpack(">Q", raw)[0]
+    if total_length == 0:
+        return None
+
+    raw = recv_exact(sock, 8)
+    if raw is None:
+        _resync(sock)
+        return None
+    header_length = struct.unpack(">Q", raw)[0]
+
+    header_json = recv_exact(sock, header_length)
+    if header_json is None:
+        _resync(sock)
+        return None
+    header = json.loads(header_json)
+
+    safe_path = check_path_safe(base_dir, header["path"])
+
+    remaining = total_length - header_length
+    file_data = recv_exact(sock, remaining)
+    if file_data is None:
+        _resync(sock)
+        return None
+
+    full_path = os.path.join(base_dir, safe_path)
+    os.makedirs(os.path.dirname(full_path), exist_ok=True)
+    try:
+        with open(full_path, "wb") as f:
+            f.write(file_data)
+        os.utime(full_path, (header["mtime"], header["mtime"]))
+    except (OSError, IOError):
+        print(f"skip {header['path']}", file=sys.stderr)
+        return header
+
+    print(f"recv {header['path']}")
+    return header

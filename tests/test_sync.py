@@ -1,8 +1,11 @@
 import os
 import json
 import tempfile
+import struct
+import socket
+import threading
 import pytest
-from sync import check_path_safe, scan_directory, build_manifest, compute_diff
+from sync import check_path_safe, scan_directory, build_manifest, compute_diff, send_frame, recv_frame, send_file_frame, recv_file_frame
 
 
 class TestCheckPathSafe:
@@ -130,3 +133,67 @@ class TestComputeDiff:
         result = compute_diff(server, client)
         assert len(result["request_from_client"]) == 1
         assert len(result["send_to_client"]) == 0
+
+
+class TestFrameProtocol:
+    def test_send_recv_frame(self):
+        a, b = socket.socketpair()
+        data = b"hello world"
+        send_frame(a, data)
+        result = recv_frame(b)
+        assert result == data
+        a.close()
+        b.close()
+
+    def test_recv_frame_returns_none_on_sentinel(self):
+        a, b = socket.socketpair()
+        a.sendall(struct.pack(">Q", 0))
+        result = recv_frame(b)
+        assert result is None
+        a.close()
+        b.close()
+
+
+class TestFileTransfer:
+    def test_send_recv_file_frame(self):
+        a, b = socket.socketpair()
+        with tempfile.TemporaryDirectory() as tmp:
+            fpath = os.path.join(tmp, "test.txt")
+            with open(fpath, "w") as f:
+                f.write("file content")
+            entry = {"path": "test.txt", "mtime": os.path.getmtime(fpath)}
+
+            def sender():
+                send_file_frame(a, tmp, entry)
+                a.close()
+
+            t = threading.Thread(target=sender)
+            t.start()
+
+            with tempfile.TemporaryDirectory() as dest:
+                result = recv_file_frame(b, dest)
+                assert result is not None
+                assert result["path"] == "test.txt"
+                dest_path = os.path.join(dest, "test.txt")
+                assert os.path.exists(dest_path)
+                with open(dest_path) as f:
+                    assert f.read() == "file content"
+            b.close()
+            t.join()
+
+    def test_send_file_not_found_sends_sentinel(self):
+        a, b = socket.socketpair()
+        with tempfile.TemporaryDirectory() as tmp:
+            entry = {"path": "nonexistent.txt", "mtime": 0}
+
+            def sender():
+                send_file_frame(a, tmp, entry)
+                a.close()
+
+            t = threading.Thread(target=sender)
+            t.start()
+
+            result = recv_file_frame(b, tmp)
+            assert result is None
+            b.close()
+            t.join()
