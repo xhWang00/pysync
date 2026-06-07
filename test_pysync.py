@@ -1,4 +1,6 @@
+import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -107,13 +109,16 @@ class TestPySync:
     def test_missing_source_file_handled(self):
         port = _pick_port()
         with tempfile.TemporaryDirectory() as server_dir, tempfile.TemporaryDirectory() as client_dir:
-            _write_file(os.path.join(server_dir, "a.txt"), b"server file")
+            _write_file(os.path.join(server_dir, "normal.txt"), b"server file")
+            _write_file(os.path.join(server_dir, "bad.txt"), b"original")
+            _write_file(os.path.join(client_dir, "bad.txt"), b"original")
+            os.chmod(os.path.join(client_dir, "bad.txt"), 0o000)
 
             result, proc = _sync_once(server_dir, client_dir, port)
             assert result is not None
             assert result.returncode == 0
 
-            assert os.path.exists(os.path.join(client_dir, "a.txt"))
+            assert os.path.exists(os.path.join(client_dir, "normal.txt"))
 
     def test_hidden_files_synced(self):
         port = _pick_port()
@@ -132,11 +137,31 @@ class TestPySync:
         with tempfile.TemporaryDirectory() as server_dir, tempfile.TemporaryDirectory() as client_dir:
             _write_file(os.path.join(server_dir, "safe.txt"), b"ok")
 
-            result, proc = _sync_once(server_dir, client_dir, port)
-            assert result is not None
-            assert result.returncode == 0
+            server_proc = _run_server(server_dir, port)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                if server_proc.poll() is not None:
+                    break
+                try:
+                    s = socket.create_connection(("127.0.0.1", port), timeout=0.1)
+                    s.close()
+                    break
+                except (ConnectionRefusedError, OSError, socket.timeout):
+                    time.sleep(0.05)
 
-            proc.wait(timeout=5)
+            assert server_proc.poll() is None, "server died before test"
+
+            malicious = json.dumps([{"path": "../escape.txt", "mtime": 1.0}]).encode()
+            s = socket.create_connection(("127.0.0.1", port), timeout=2)
+            s.sendall(struct.pack(">Q", len(malicious)))
+            s.sendall(malicious)
+            s.close()
+
+            server_proc.wait(timeout=5)
+            stderr = server_proc.stderr.read().decode()
+            assert "Path escape" in stderr or server_proc.returncode != 0
+
+            assert not os.path.exists(os.path.join(server_dir, "../escape.txt"))
 
     def test_timeout_on_unreachable_host(self):
         port = _pick_port()
